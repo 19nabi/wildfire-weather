@@ -34,12 +34,22 @@ h1 {
 
 .status {
     background: #e2e8f0;
-    padding: 22px;
+    padding: 25px;
     border-radius: 12px;
     text-align: center;
-    font-size: 22px;
+    font-size: 24px;
     font-weight: bold;
     margin-bottom: 20px;
+}
+
+.status.normal {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.status.warning {
+    background: #fee2e2;
+    color: #b91c1c;
 }
 
 .grid {
@@ -76,7 +86,7 @@ h1 {
     font-size: 13px;
     color: #64748b;
     margin-top: 25px;
-    line-height: 1.8;
+    line-height: 1.9;
 }
 
 a { color: #2563eb; }
@@ -95,6 +105,7 @@ button {
     body { padding: 15px; }
     h1 { font-size: 23px; }
     .value { font-size: 24px; }
+    .status { font-size: 20px; }
 }
 </style>
 </head>
@@ -109,23 +120,19 @@ button {
     </div>
 
     <div class="status" id="status">
-        기상특보 확인 필요
+        기상특보 확인 중
     </div>
 
     <div class="grid">
 
         <div class="card">
             <div class="label">강풍특보</div>
-            <div class="value unknown" id="windAlert">
-                확인 필요
-            </div>
+            <div class="value unknown" id="windAlert">--</div>
         </div>
 
         <div class="card">
             <div class="label">건조특보</div>
-            <div class="value unknown" id="dryAlert">
-                확인 필요
-            </div>
+            <div class="value unknown" id="dryAlert">--</div>
         </div>
 
         <div class="card">
@@ -151,10 +158,12 @@ button {
     </div>
 
     <div class="footer">
-        <div id="updated">기상정보 불러오는 중...</div>
-        <div id="observed"></div>
-        5분마다 자동 갱신<br>
-        풍속·습도 출처: Open-Meteo (기상모델 기반)<br>
+        <div id="alertUpdated">특보정보 확인 중...</div>
+        <div id="weatherUpdated">기상정보 확인 중...</div>
+
+        30분 간격 자동 갱신<br>
+        기상특보: 기상청<br>
+        풍속·습도: Open-Meteo 기상모델 기반<br>
 
         <a href="https://www.weather.go.kr/w/weather/warning/status.do"
            target="_blank" rel="noopener">
@@ -162,14 +171,22 @@ button {
         </a>
 
         <br>
-        <button onclick="loadWeather()">
-            새로고침
-        </button>
+        <button onclick="refreshAll()">새로고침</button>
+
+        <p>※ 산불 예방순찰 업무 참고용</p>
     </div>
 
 </div>
 
 <script>
+
+const $ = id => document.getElementById(id);
+
+function formatTime(value) {
+    return new Date(value).toLocaleString("ko-KR", {
+        timeZone: "Asia/Seoul"
+    });
+}
 
 function getDirection(deg) {
     const directions = [
@@ -178,6 +195,177 @@ function getDirection(deg) {
     ];
 
     return directions[Math.round(deg / 45) % 8] + "풍";
+}
+
+function setAlert(id, value) {
+    $(id).textContent = value;
+
+    $(id).className = "value " + (
+        value === "미발령" ? "normal" :
+        value === "확인 필요" ? "unknown" :
+        "warning"
+    );
+}
+
+function findAlert(text, type) {
+
+    const pattern = new RegExp(
+        "(?:^|\\n|\\bo\\s+)" +
+        "\\s*" + type +
+        "(경보|주의보)\\s*[:：]\\s*" +
+        "([\\s\\S]*?)(?=\\n\\s*o\\s|$)",
+        "g"
+    );
+
+    let level = "미발령";
+
+    for (const match of text.matchAll(pattern)) {
+
+        const area = match[2];
+
+        const andong =
+            /안동|경상북도|경북|전국/.test(area);
+
+        if (!andong) continue;
+
+        // 안동을 명시하지 않은 광역 특보는
+        // 잘못 판단하지 않도록 확인 필요 표시
+        if (!/안동/.test(area)) {
+            if (level === "미발령") {
+                level = "확인 필요";
+            }
+            continue;
+        }
+
+        if (/제외/.test(area)) {
+            if (level === "미발령") {
+                level = "확인 필요";
+            }
+            continue;
+        }
+
+        if (match[1] === "경보") {
+            return "경보";
+        }
+
+        level = "주의보";
+    }
+
+    return level;
+}
+
+async function loadAlerts() {
+
+    try {
+
+        const url =
+            "https://raw.githubusercontent.com/" +
+            "19nabi/wildfire-weather/main/alerts.json" +
+            "?t=" + Date.now();
+
+        const response = await fetch(url, {
+            cache: "no-store"
+        });
+
+        if (!response.ok) throw new Error();
+
+        const data = await response.json();
+
+        if (!data.ok || !data.items?.length) {
+            throw new Error();
+        }
+
+        const updated = Date.parse(data.updated);
+
+        if (!Number.isFinite(updated) ||
+            Date.now() - updated > 60 * 60 * 1000) {
+            throw new Error();
+        }
+
+        const item = [...data.items].sort(
+            (a, b) => Number(b.tmFc) - Number(a.tmFc)
+        )[0];
+
+        if (typeof item.t6 !== "string" ||
+            !item.t6.trim()) {
+            throw new Error();
+        }
+
+        const effective = String(item.tmEf || "");
+
+        if (!/^\d{12}$/.test(effective)) {
+            throw new Error();
+        }
+
+        const effectiveTime = Date.parse(
+            effective.slice(0,4) + "-" +
+            effective.slice(4,6) + "-" +
+            effective.slice(6,8) + "T" +
+            effective.slice(8,10) + ":" +
+            effective.slice(10,12) + ":00+09:00"
+        );
+
+        if (!Number.isFinite(effectiveTime) ||
+            effectiveTime > Date.now()) {
+            throw new Error();
+        }
+
+        const text = item.t6;
+
+        const wind = findAlert(text, "강풍");
+        const dry = findAlert(text, "건조");
+
+        setAlert("windAlert", wind);
+        setAlert("dryAlert", dry);
+
+        const active = [wind, dry].some(
+            v => v === "주의보" || v === "경보"
+        );
+
+        const uncertain = [wind, dry].includes(
+            "확인 필요"
+        );
+
+        if (active) {
+
+            $("status").textContent =
+                "⚠ 산불 예방순찰 강화 대상";
+
+            $("status").className = "status warning";
+
+        } else if (uncertain) {
+
+            $("status").textContent =
+                "기상특보 확인 필요";
+
+            $("status").className = "status";
+
+        } else {
+
+            $("status").textContent =
+                "강풍·건조특보 미발령";
+
+            $("status").className = "status normal";
+
+        }
+
+        $("alertUpdated").textContent =
+            "특보 갱신: " + formatTime(data.updated);
+
+    } catch (error) {
+
+        setAlert("windAlert", "확인 필요");
+        setAlert("dryAlert", "확인 필요");
+
+        $("status").textContent =
+            "기상특보 확인 불가";
+
+        $("status").className = "status";
+
+        $("alertUpdated").textContent =
+            "특보자료 수신 실패 또는 갱신 지연";
+
+    }
 }
 
 async function loadWeather() {
@@ -197,62 +385,55 @@ async function loadWeather() {
             cache: "no-store"
         });
 
-        if (!response.ok) {
-            throw new Error("기상정보 수신 실패");
-        }
+        if (!response.ok) throw new Error();
 
         const data = await response.json();
-        const weather = data.current;
+        const w = data.current;
 
-        const values = [
-            weather.wind_speed_10m,
-            weather.wind_gusts_10m,
-            weather.wind_direction_10m,
-            weather.relative_humidity_2m
-        ];
-
-        if (!values.every(Number.isFinite)) {
-            throw new Error("기상자료 누락");
+        if (![
+            w.wind_speed_10m,
+            w.wind_gusts_10m,
+            w.wind_direction_10m,
+            w.relative_humidity_2m
+        ].every(Number.isFinite)) {
+            throw new Error();
         }
 
-        document.getElementById("wind").textContent =
-            weather.wind_speed_10m.toFixed(1) + " m/s";
+        $("wind").textContent =
+            w.wind_speed_10m.toFixed(1) + " m/s";
 
-        document.getElementById("gust").textContent =
-            weather.wind_gusts_10m.toFixed(1) + " m/s";
+        $("gust").textContent =
+            w.wind_gusts_10m.toFixed(1) + " m/s";
 
-        document.getElementById("direction").textContent =
-            getDirection(weather.wind_direction_10m);
+        $("direction").textContent =
+            getDirection(w.wind_direction_10m);
 
-        document.getElementById("humidity").textContent =
-            weather.relative_humidity_2m + "%";
+        $("humidity").textContent =
+            w.relative_humidity_2m + "%";
 
-        document.getElementById("updated").textContent =
-            "최근 갱신: " +
-            new Date().toLocaleString("ko-KR", {
-                timeZone: "Asia/Seoul"
-            });
-
-        document.getElementById("observed").textContent =
-            "자료 기준: " + weather.time.replace("T", " ");
+        $("weatherUpdated").textContent =
+            "기상자료 기준: " +
+            w.time.replace("T", " ");
 
     } catch (error) {
 
-        ["wind", "gust", "direction", "humidity"].forEach(id => {
-            document.getElementById(id).textContent = "--";
-        });
+        ["wind", "gust", "direction", "humidity"]
+        .forEach(id => $(id).textContent = "--");
 
-        document.getElementById("updated").textContent =
-            "기상정보 수신 실패 - 확인 필요";
-
-        document.getElementById("observed").textContent = "";
+        $("weatherUpdated").textContent =
+            "기상정보 수신 실패";
 
     }
 }
 
-loadWeather();
+function refreshAll() {
+    loadAlerts();
+    loadWeather();
+}
 
-setInterval(loadWeather, 300000);
+refreshAll();
+
+setInterval(refreshAll, 1800000);
 
 </script>
 
