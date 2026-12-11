@@ -1,0 +1,87 @@
+
+name: Weather Alert Update
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weather-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get weather alerts
+        env:
+          KMA_SERVICE_KEY: ${{ secrets.KMA_SERVICE_KEY }}
+        run: |
+          python - <<'PY'
+          import urllib.request
+          import urllib.parse
+          import json
+          import os
+          from datetime import datetime, timezone
+
+          result = {
+              "ok": False,
+              "updated": datetime.now(timezone.utc).isoformat(),
+              "items": []
+          }
+
+          try:
+              params = urllib.parse.urlencode({
+                  "serviceKey": os.environ["KMA_SERVICE_KEY"],
+                  "pageNo": 1,
+                  "numOfRows": 100,
+                  "dataType": "JSON"
+              })
+
+              url = (
+                  "https://apis.data.go.kr/1360000/"
+                  "WthrWrnInfoService/getWthrWrnSts?"
+                  + params
+              )
+
+              with urllib.request.urlopen(url, timeout=30) as r:
+                  data = json.load(r)
+
+              response = data["response"]
+
+              if response["header"]["resultCode"] != "00":
+                  raise ValueError("API response error")
+
+              body = response["body"]
+              items = body["items"]["item"]
+
+              if isinstance(items, dict):
+                  items = [items]
+
+              if not items:
+                  raise ValueError("No status data")
+
+              result["items"] = items
+              result["ok"] = True
+              print("API connection successful")
+
+          except Exception as e:
+              print("API check failed:", type(e).__name__)
+
+          with open("alerts.json", "w", encoding="utf-8") as f:
+              json.dump(result, f, ensure_ascii=False)
+          PY
+
+      - name: Save weather data
+        run: |
+          git config user.name "weather-bot"
+          git config user.email "weather-bot@users.noreply.github.com"
+          git add alerts.json
+          git diff --cached --quiet || git commit -m "Update weather alerts"
+          git push
