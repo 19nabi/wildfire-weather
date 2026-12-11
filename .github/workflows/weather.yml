@@ -30,6 +30,7 @@ jobs:
           import urllib.error
           import json
           import os
+          import time
           from datetime import datetime, timezone
 
           result = {
@@ -38,33 +39,47 @@ jobs:
               "items": []
           }
 
-          try:
-              key = urllib.parse.unquote(
-                  os.environ["KMA_SERVICE_KEY"].strip()
-              )
+          key = urllib.parse.unquote(
+              os.environ["KMA_SERVICE_KEY"].strip()
+          )
 
-              params = urllib.parse.urlencode({
-                  "serviceKey": key,
-                  "pageNo": 1,
-                  "numOfRows": 10,
-                  "dataType": "JSON"
-              })
+          params = urllib.parse.urlencode({
+              "serviceKey": key,
+              "pageNo": 1,
+              "numOfRows": 100,
+              "dataType": "JSON"
+          })
 
-              url = (
-                  "https://apis.data.go.kr/1360000/"
-                  "WthrWrnInfoService/getPwnStatus?"
-                  + params
-              )
+          url = (
+              "https://apis.data.go.kr/1360000/"
+              "WthrWrnInfoService/getPwnStatus?"
+              + params
+          )
 
-              with urllib.request.urlopen(url, timeout=30) as r:
-                  data = json.load(r)
+          for attempt in range(3):
+              try:
+                  if not key:
+                      raise ValueError("Missing API key")
 
-              response = data["response"]
-              header = response["header"]
+                  request = urllib.request.Request(
+                      url,
+                      headers={"User-Agent": "Mozilla/5.0"}
+                  )
 
-              if str(header["resultCode"]) != "00":
-                  result["error"] = "API code " + str(header["resultCode"])
-              else:
+                  with urllib.request.urlopen(
+                      request, timeout=20
+                  ) as r:
+                      data = json.load(r)
+
+                  response = data["response"]
+                  header = response["header"]
+
+                  if str(header["resultCode"]) != "00":
+                      result["error"] = (
+                          "API code " + str(header["resultCode"])
+                      )
+                      break
+
                   items = response["body"].get("items", {})
 
                   if isinstance(items, dict):
@@ -76,14 +91,35 @@ jobs:
                   if isinstance(items, list) and items:
                       result["items"] = items
                       result["ok"] = True
-                  else:
-                      result["error"] = "No status data"
+                      result.pop("error", None)
+                      result.pop("reason", None)
+                      break
 
-          except urllib.error.HTTPError as e:
-              result["error"] = "HTTP " + str(e.code)
+                  result["error"] = "No status data"
+                  break
 
-          except Exception as e:
-              result["error"] = type(e).__name__
+              except urllib.error.HTTPError as e:
+                  result["error"] = "HTTP " + str(e.code)
+                  break
+
+              except urllib.error.URLError as e:
+                  result["error"] = "URLError"
+                  reason = str(e.reason)
+                  result["reason"] = (
+                      reason.replace(key, "[REDACTED]")
+                      if key else reason
+                  )
+
+              except Exception as e:
+                  result["error"] = type(e).__name__
+                  break
+
+              if attempt < 2:
+                  time.sleep(3)
+
+          result["updated"] = (
+              datetime.now(timezone.utc).isoformat()
+          )
 
           with open("alerts.json", "w", encoding="utf-8") as f:
               json.dump(result, f, ensure_ascii=False, indent=2)
