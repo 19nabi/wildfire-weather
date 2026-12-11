@@ -4,7 +4,7 @@ name: Weather Alert Update
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '7,37 * * * *'
 
 permissions:
   contents: write
@@ -30,57 +30,55 @@ jobs:
           import urllib.error
           import json
           import os
-          import time
           from datetime import datetime, timezone
 
           result = {
               "ok": False,
-              "updated": datetime.now(timezone.utc).isoformat(),
               "items": []
           }
 
-          key = urllib.parse.unquote(
-              os.environ["KMA_SERVICE_KEY"].strip()
-          )
+          try:
+              key = urllib.parse.unquote(
+                  os.environ["KMA_SERVICE_KEY"].strip()
+              )
 
-          params = urllib.parse.urlencode({
-              "serviceKey": key,
-              "pageNo": 1,
-              "numOfRows": 100,
-              "dataType": "JSON"
-          })
+              if not key:
+                  raise ValueError("Missing API key")
 
-          url = (
-              "https://apis.data.go.kr/1360000/"
-              "WthrWrnInfoService/getPwnStatus?"
-              + params
-          )
+              params = urllib.parse.urlencode({
+                  "ServiceKey": key,
+                  "pageNo": 1,
+                  "numOfRows": 100,
+                  "dataType": "JSON"
+              })
 
-          for attempt in range(3):
-              try:
-                  if not key:
-                      raise ValueError("Missing API key")
+              url = (
+                  "https://apis.data.go.kr/1360000/"
+                  "WthrWrnInfoService/getPwnStatus?"
+                  + params
+              )
 
-                  request = urllib.request.Request(
-                      url,
-                      headers={"User-Agent": "Mozilla/5.0"}
+              request = urllib.request.Request(
+                  url,
+                  headers={"User-Agent": "Mozilla/5.0"}
+              )
+
+              with urllib.request.urlopen(
+                  request, timeout=30
+              ) as r:
+                  data = json.load(r)
+
+              response = data["response"]
+              header = response["header"]
+
+              if str(header["resultCode"]) != "00":
+                  result["error"] = (
+                      "API code " + str(header["resultCode"])
                   )
 
-                  with urllib.request.urlopen(
-                      request, timeout=20
-                  ) as r:
-                      data = json.load(r)
-
-                  response = data["response"]
-                  header = response["header"]
-
-                  if str(header["resultCode"]) != "00":
-                      result["error"] = (
-                          "API code " + str(header["resultCode"])
-                      )
-                      break
-
-                  items = response["body"].get("items", {})
+              else:
+                  body = response["body"]
+                  items = body.get("items", {})
 
                   if isinstance(items, dict):
                       items = items.get("item", [])
@@ -91,38 +89,33 @@ jobs:
                   if isinstance(items, list) and items:
                       result["items"] = items
                       result["ok"] = True
-                      result.pop("error", None)
-                      result.pop("reason", None)
-                      break
+                  else:
+                      result["error"] = "No status data"
 
-                  result["error"] = "No status data"
-                  break
+          except urllib.error.HTTPError as e:
+              result["error"] = "HTTP " + str(e.code)
 
-              except urllib.error.HTTPError as e:
-                  result["error"] = "HTTP " + str(e.code)
-                  break
+          except urllib.error.URLError as e:
+              result["error"] = "URLError"
+              result["reason"] = (
+                  "timed out"
+                  if "timed out" in str(e.reason).lower()
+                  else type(e.reason).__name__
+              )
 
-              except urllib.error.URLError as e:
-                  result["error"] = "URLError"
-                  reason = str(e.reason)
-                  result["reason"] = (
-                      reason.replace(key, "[REDACTED]")
-                      if key else reason
-                  )
-
-              except Exception as e:
-                  result["error"] = type(e).__name__
-                  break
-
-              if attempt < 2:
-                  time.sleep(3)
+          except Exception as e:
+              result["error"] = type(e).__name__
 
           result["updated"] = (
               datetime.now(timezone.utc).isoformat()
           )
 
           with open("alerts.json", "w", encoding="utf-8") as f:
-              json.dump(result, f, ensure_ascii=False, indent=2)
+              json.dump(
+                  result, f,
+                  ensure_ascii=False,
+                  indent=2
+              )
 
           print("Success:", result["ok"])
           print("Error:", result.get("error", "None"))
