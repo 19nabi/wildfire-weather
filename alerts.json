@@ -1,6 +1,7 @@
 {
   "ok": false,
-  "updated": "2026-12-11T08:09:52.151709+00:00",
+  "updated": "2026-12-11T08:14:21.085085+00:00",
   "items": [],
-  "error": "URLError"
+  "error": "URLError",
+  "reason": "timed out"
 }
