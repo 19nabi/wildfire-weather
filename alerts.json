@@ -1,1 +1,6 @@
-{"ok": false, "updated": "2026-12-11T08:07:49.205552+00:00", "items": []}
+{
+  "ok": false,
+  "updated": "2026-12-11T08:09:52.151709+00:00",
+  "items": [],
+  "error": "URLError"
+}
