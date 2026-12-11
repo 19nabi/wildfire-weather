@@ -16,6 +16,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
@@ -26,6 +27,7 @@ jobs:
           python - <<'PY'
           import urllib.request
           import urllib.parse
+          import urllib.error
           import json
           import os
           from datetime import datetime, timezone
@@ -37,16 +39,20 @@ jobs:
           }
 
           try:
+              key = urllib.parse.unquote(
+                  os.environ["KMA_SERVICE_KEY"].strip()
+              )
+
               params = urllib.parse.urlencode({
-                  "serviceKey": os.environ["KMA_SERVICE_KEY"],
+                  "serviceKey": key,
                   "pageNo": 1,
-                  "numOfRows": 100,
+                  "numOfRows": 10,
                   "dataType": "JSON"
               })
 
               url = (
                   "https://apis.data.go.kr/1360000/"
-                  "WthrWrnInfoService/getWthrWrnSts?"
+                  "WthrWrnInfoService/getPwnStatus?"
                   + params
               )
 
@@ -54,28 +60,36 @@ jobs:
                   data = json.load(r)
 
               response = data["response"]
+              header = response["header"]
 
-              if response["header"]["resultCode"] != "00":
-                  raise ValueError("API response error")
+              if str(header["resultCode"]) != "00":
+                  result["error"] = "API code " + str(header["resultCode"])
+              else:
+                  items = response["body"].get("items", {})
 
-              body = response["body"]
-              items = body["items"]["item"]
+                  if isinstance(items, dict):
+                      items = items.get("item", [])
 
-              if isinstance(items, dict):
-                  items = [items]
+                  if isinstance(items, dict):
+                      items = [items]
 
-              if not items:
-                  raise ValueError("No status data")
+                  if isinstance(items, list) and items:
+                      result["items"] = items
+                      result["ok"] = True
+                  else:
+                      result["error"] = "No status data"
 
-              result["items"] = items
-              result["ok"] = True
-              print("API connection successful")
+          except urllib.error.HTTPError as e:
+              result["error"] = "HTTP " + str(e.code)
 
           except Exception as e:
-              print("API check failed:", type(e).__name__)
+              result["error"] = type(e).__name__
 
           with open("alerts.json", "w", encoding="utf-8") as f:
-              json.dump(result, f, ensure_ascii=False)
+              json.dump(result, f, ensure_ascii=False, indent=2)
+
+          print("Success:", result["ok"])
+          print("Error:", result.get("error", "None"))
           PY
 
       - name: Save weather data
