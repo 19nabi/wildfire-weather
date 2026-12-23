@@ -1,7 +1,14 @@
 {
-  "ok": false,
-  "items": [],
-  "error": "URLError",
-  "reason": "timed out",
-  "updated": "2026-12-23T07:06:47.860321+00:00"
+  "ok": true,
+  "items": [
+    {
+      "other": "o 없음\r\n\r\n",
+      "t6": "o 없 음",
+      "t7": "o 없음",
+      "tmEf": "202612220000",
+      "tmFc": 202612212200,
+      "tmSeq": 221
+    }
+  ],
+  "updated": "2026-12-23T14:50:33.161046+00:00"
 }
